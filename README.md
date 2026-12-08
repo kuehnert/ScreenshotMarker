@@ -97,6 +97,7 @@ node publish.mjs publish --app screenshot-marker --version 1.2.0 --channel stabl
 
 | Version | |
 |---|---|
+| 1.2.1 | Erste Beta im Kanal `beta`: Inhalt wie 1.2.0, die nie veröffentlicht wurde |
 | 1.2.0 | Zuschneiden: Bereich per Antippen erkennen, Eng, Quadrat, Lücken herausschneiden, Einrasten an Linien im Bild |
 | 1.1 | Radierer mit drei Modi, Farben per langem Druck änderbar, deutlich dickere Strichstärken, Rückgängig auch für Radieren und Löschen |
 | 1.0 | Marker, Stift, Pfeil, Rahmen, Kreis in sechs Farben, Zoomen, Speichern und Teilen |
