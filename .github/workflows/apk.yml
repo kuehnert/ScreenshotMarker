@@ -1,17 +1,22 @@
 name: APK bauen und veröffentlichen
 
-# Version: 2026-11-22
-# Ein Git-Tag vX.Y.Z baut die signierte APK, hängt sie als Artefakt an und veröffentlicht sie im
-# App-Store store.kuehnert.online (Repo kuehnert/kuehnert-appstore), aus dem kuehnert.online/screenshot-marker
-# den Download anbietet. Von Hand gestartet (Run workflow) baut er nur.
+# Version: 2026-12-08
+# Wie bei ZumDiktat! für Android: jeder Push baut die APK (Artefakt). Auf main und beta wird sie zusätzlich
+# im gemeinsamen App-Store store.kuehnert.online (Repo kuehnert/kuehnert-appstore) als Programm
+# „screenshot-marker“ veröffentlicht: main im Kanal „stable“, der Branch beta im Kanal „beta“.
+# kuehnert.online/screenshot-marker bietet den Download aus „stable“ an.
+#
+# Ablauf: Feature-Branch → PR nach beta (jede Beta erhöht die dritte Zahl, 1.2.1 …) → PR beta → main
+# erhöht die zweite (1.3.0). Die Version steht in tools/build.py (VERSION_NAME).
 #
 # Secrets:
 #   SCREENSHOT_MARKER_KEYSTORE_BASE64    keystore/screenshot-marker.p12 als Base64 (base64 -w0 …)
 #   SCREENSHOT_MARKER_KEYSTORE_PASSWORD  sein Passwort (keystore/password.txt)
 #   APPSTORE_TOKEN                       Upload-Schlüssel für „screenshot-marker“ von der Admin-Seite des App-Stores
+# Ohne Signaturschlüssel wird nur unsigniert gebaut und nichts veröffentlicht.
 on:
   push:
-    tags: ["v*"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -24,6 +29,8 @@ jobs:
       KEYSTORE_BASE64: ${{ secrets.SCREENSHOT_MARKER_KEYSTORE_BASE64 }}
       SCREENSHOT_MARKER_KEYSTORE_PASSWORD: ${{ secrets.SCREENSHOT_MARKER_KEYSTORE_PASSWORD }}
       APPSTORE_TOKEN: ${{ secrets.APPSTORE_TOKEN }}
+      # main = Kanal „stable“, Branch beta = Kanal „beta“, sonst wird nicht veröffentlicht.
+      CHANNEL: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' && 'stable' || github.ref == 'refs/heads/beta' && 'beta') || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -37,6 +44,12 @@ jobs:
         with:
           node-version: 22
 
+      # Werkzeuge (android.jar, dx, apksig) nicht bei jedem Lauf neu laden.
+      - uses: actions/cache@v4
+        with:
+          path: .tools
+          key: build-tools-${{ hashFiles('tools/build.py') }}
+
       - name: Version lesen und prüfen
         run: |
           version="$(sed -n 's/^VERSION_NAME = "\(.*\)"/\1/p' tools/build.py)"
@@ -44,38 +57,41 @@ jobs:
             echo "::error::VERSION_NAME in tools/build.py muss X.Y.Z sein (der App-Store kennt nur solche Versionen), nicht $version."
             exit 1
           fi
-          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME passt nicht zu VERSION_NAME $version in tools/build.py."
-            exit 1
-          fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Signaturschlüssel bereitstellen
+        if: env.KEYSTORE_BASE64 != '' && env.SCREENSHOT_MARKER_KEYSTORE_PASSWORD != ''
         run: |
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$SCREENSHOT_MARKER_KEYSTORE_PASSWORD" ]; then
-            echo "::error::Secrets SCREENSHOT_MARKER_KEYSTORE_BASE64 oder SCREENSHOT_MARKER_KEYSTORE_PASSWORD fehlen. Mit einem anderen Schlüssel ließe sich die APK nicht als Update installieren."
-            exit 1
-          fi
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/screenshot-marker.p12"
           echo "SCREENSHOT_MARKER_KEYSTORE=$RUNNER_TEMP/screenshot-marker.p12" >> "$GITHUB_ENV"
 
       - name: APK bauen
-        run: python tools/build.py
+        run: |
+          mkdir out
+          if [ -n "$SCREENSHOT_MARKER_KEYSTORE" ]; then
+            python tools/build.py
+            cp "build/ScreenshotMarker-$VERSION.apk" "out/ScreenshotMarker-$VERSION-$GITHUB_RUN_NUMBER.apk"
+          else
+            python tools/build.py --unsigned
+            cp build/unsigned.apk "out/ScreenshotMarker-$VERSION-$GITHUB_RUN_NUMBER-unsigniert.apk"
+          fi
 
       - name: APK als Artefakt aufheben
         uses: actions/upload-artifact@v4
         with:
           name: ScreenshotMarker-apk
-          path: build/ScreenshotMarker-*.apk
-          retention-days: 14
+          path: out/*.apk
+          retention-days: 30
 
+      # --if-new: Pushes ohne neue Version (Doku, README) bleiben grün; eine neue Version entsteht nur mit
+      # erhöhtem VERSION_NAME.
       - name: Im App-Store veröffentlichen
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.CHANNEL != '' && env.SCREENSHOT_MARKER_KEYSTORE != '' && env.APPSTORE_TOKEN != ''
         run: |
-          if [ -z "$APPSTORE_TOKEN" ]; then
-            echo "::error::Secret APPSTORE_TOKEN fehlt – APK gebaut, aber nicht veröffentlicht."
-            exit 1
-          fi
           curl -fsSL https://store.kuehnert.online/publish.mjs -o "$RUNNER_TEMP/publish.mjs"
-          node "$RUNNER_TEMP/publish.mjs" publish --app screenshot-marker --version "$VERSION" \
+          node "$RUNNER_TEMP/publish.mjs" publish --app screenshot-marker --version "$VERSION" --channel "$CHANNEL" --if-new \
             --file "apk:android:build/ScreenshotMarker-$VERSION.apk"
+
+      - name: Hinweis, falls Schlüssel fehlen
+        if: env.CHANNEL != '' && (env.SCREENSHOT_MARKER_KEYSTORE == '' || env.APPSTORE_TOKEN == '')
+        run: echo "::warning::Secrets SCREENSHOT_MARKER_KEYSTORE_BASE64, SCREENSHOT_MARKER_KEYSTORE_PASSWORD oder APPSTORE_TOKEN fehlen – APK gebaut, aber nicht im App-Store veröffentlicht."
