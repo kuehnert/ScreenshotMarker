@@ -79,12 +79,14 @@ Pushes ohne erhöhte Version (Doku, README) veröffentlichen nichts und bleiben 
 Einmalig auf GitHub als Secrets hinterlegen:
 
 ```bash
-base64 -w0 keystore/screenshot-marker.p12 | gh secret set SCREENSHOT_MARKER_KEYSTORE_BASE64 -R kuehnert/ScreenshotMarker
-gh secret set SCREENSHOT_MARKER_KEYSTORE_PASSWORD -R kuehnert/ScreenshotMarker < keystore/password.txt
+base64 -w0 keystore/screenshot-marker.p12 | gh secret set ANDROID_KEYSTORE -R kuehnert/ScreenshotMarker
+gh secret set ANDROID_KEYSTORE_PASSWORD -R kuehnert/ScreenshotMarker < keystore/password.txt
 gh secret set APPSTORE_TOKEN -R kuehnert/ScreenshotMarker
 ```
 
 `APPSTORE_TOKEN` ist der Upload-Schlüssel für das Programm `screenshot-marker` von der Admin-Seite des App-Stores.
+
+Unter Windows (PowerShell) den Base64-Text für `ANDROID_KEYSTORE` in die Zwischenablage holen: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("keystore\screenshot-marker.p12")) | Set-Clipboard`
 
 Von Hand geht es auch: `python tools/build.py`, dann mit `APPSTORE_TOKEN` in der Umgebung
 
