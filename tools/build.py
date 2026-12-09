@@ -25,9 +25,12 @@ import zipfile
 from pathlib import Path
 
 # ---- the one place for the version ------------------------------------------------------------
-# VERSION_NAME is X.Y.Z from 1.2.0 on: the app store knows only such versions, and the tag vX.Y.Z must match.
-VERSION_CODE = 3
-VERSION_NAME = "1.2.0"
+# VERSION_NAME is X.Y.Z from 1.2.0 on: the app store knows only such versions. Betas (branch beta) raise
+# the third number (1.2.1, 1.2.2 …), a release (beta → main) the second (1.3.0). VERSION_CODE follows from
+# the name, so a newer version always installs over an older one, beta or not (1.1 had 2, 1.2.0 had 3).
+VERSION_NAME = "1.3.0"
+_major, _minor, _patch = (int(n) for n in VERSION_NAME.split("."))
+VERSION_CODE = _major * 10000 + _minor * 100 + _patch
 
 PKG = "app.screenmarker"
 APP_LABEL = "Screenshot-Marker"
