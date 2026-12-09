@@ -1,4 +1,4 @@
-<!-- Version: 2026-11-22 -->
+<!-- Version: 2026-12-08 -->
 # Screenshot-Marker
 
 Eine kleine Android-App, um auf Screenshots zu malen: markieren, anstreichen, Pfeile, Rahmen und Kreise in mehreren Farben, dazu ein Radierer. Gedacht für schnelle Hinweise auf einem Bild, zum Beispiel vier Wortgruppen in einem Rätsel in vier Farben markieren.
@@ -33,7 +33,7 @@ Die App merkt sich Werkzeug, Farbe, eigene Farben, Strichstärke und Radierer-Ei
 | `app/res/icon.png` | Das App-Symbol |
 | `tools/build.py` | Der Build, siehe unten. Hier stehen auch Versionsnummer und Manifest |
 | `tools/Sign.java`, `tools/Verify.java` | Signieren und Prüfen mit apksig |
-| `.github/workflows/apk.yml` | Baut bei einem Tag `vX.Y.Z` die signierte APK und veröffentlicht sie im App-Store |
+| `.github/workflows/apk.yml` | Baut bei jedem Push die APK; auf `main` und `beta` veröffentlicht er sie im App-Store (Kanal `stable` bzw. `beta`) |
 
 Kein Android Studio, kein Gradle, keine Bibliotheken: nur das Android-Framework. Die Oberfläche ist im Code gebaut, nicht in Layout-Dateien.
 
@@ -63,31 +63,43 @@ Ein Update installiert sich nur über eine vorhandene App, wenn es mit **demselb
 
 ### Neue Version
 
-1. In `tools/build.py` `VERSION_CODE` um eins erhöhen und `VERSION_NAME` setzen, immer dreistellig (`1.2.0`): der App-Store kennt nur solche Versionen.
-2. Committen, pushen und das Tag setzen: `git tag v1.2.0 && git push origin v1.2.0`.
-3. `.github/workflows/apk.yml` baut die signierte APK und veröffentlicht sie im App-Store. Die Seite auf kuehnert.online zeigt sie von selbst an, dort ist nichts zu tun.
+Wie bei ZumDiktat! für Android: zwei Kanäle im App-Store, gesteuert über die Branches.
+
+| Branch | Kanal im App-Store | Version |
+|---|---|---|
+| `beta` | `beta` | jede Beta erhöht die dritte Zahl: 1.2.1, 1.2.2 … |
+| `main` | `stable` | ein Release erhöht die zweite: 1.3.0 |
+
+1. Auf einem Feature-Branch arbeiten, in `tools/build.py` `VERSION_NAME` setzen, immer dreistellig (`1.2.1`): der App-Store kennt nur solche Versionen. `VERSION_CODE` ergibt sich daraus (1.2.1 → 10201), eine neuere Version installiert sich also immer über eine ältere.
+2. Pull Request nach `beta`. Nach dem Merge baut `.github/workflows/apk.yml` die signierte APK und veröffentlicht sie im Kanal `beta`.
+3. Ist die Beta gut: `VERSION_NAME` auf das Release setzen (`1.3.0`), Pull Request `beta` → `main`. Nach dem Merge landet sie im Kanal `stable`, und die Seite auf kuehnert.online zeigt sie von selbst an.
+
+Pushes ohne erhöhte Version (Doku, README) veröffentlichen nichts und bleiben grün (`--if-new`). Jeder andere Push und jeder Pull Request baut nur die APK als Artefakt `ScreenshotMarker-apk`.
 
 Einmalig auf GitHub als Secrets hinterlegen:
 
 ```bash
-base64 -w0 keystore/screenshot-marker.p12 | gh secret set SCREENSHOT_MARKER_KEYSTORE_BASE64 -R kuehnert/ScreenshotMarker
-gh secret set SCREENSHOT_MARKER_KEYSTORE_PASSWORD -R kuehnert/ScreenshotMarker < keystore/password.txt
+base64 -w0 keystore/screenshot-marker.p12 | gh secret set ANDROID_KEYSTORE -R kuehnert/ScreenshotMarker
+gh secret set ANDROID_KEYSTORE_PASSWORD -R kuehnert/ScreenshotMarker < keystore/password.txt
 gh secret set APPSTORE_TOKEN -R kuehnert/ScreenshotMarker
 ```
 
 `APPSTORE_TOKEN` ist der Upload-Schlüssel für das Programm `screenshot-marker` von der Admin-Seite des App-Stores.
 
+Unter Windows (PowerShell) den Base64-Text für `ANDROID_KEYSTORE` in die Zwischenablage holen: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("keystore\screenshot-marker.p12")) | Set-Clipboard`
+
 Von Hand geht es auch: `python tools/build.py`, dann mit `APPSTORE_TOKEN` in der Umgebung
 
 ```bash
 curl -fsSL https://store.kuehnert.online/publish.mjs -o publish.mjs
-node publish.mjs publish --app screenshot-marker --version 1.2.0 --file apk:android:build/ScreenshotMarker-1.2.0.apk
+node publish.mjs publish --app screenshot-marker --version 1.2.0 --channel stable --file apk:android:build/ScreenshotMarker-1.2.0.apk
 ```
 
 ## Versionen
 
 | Version | |
 |---|---|
+| 1.2.1 | Erste Beta im Kanal `beta`: Inhalt wie 1.2.0, die nie veröffentlicht wurde |
 | 1.2.0 | Zuschneiden: Bereich per Antippen erkennen, Eng, Quadrat, Lücken herausschneiden, Einrasten an Linien im Bild |
 | 1.1 | Radierer mit drei Modi, Farben per langem Druck änderbar, deutlich dickere Strichstärken, Rückgängig auch für Radieren und Löschen |
 | 1.0 | Marker, Stift, Pfeil, Rahmen, Kreis in sechs Farben, Zoomen, Speichern und Teilen |
