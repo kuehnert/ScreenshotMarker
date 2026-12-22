@@ -99,7 +99,7 @@ node publish.mjs publish --app screenshot-marker --version 1.2.0 --channel stabl
 
 ### Google Play (interner Test)
 
-Wie bei ZumDiktat! für Android: Ein Tag `vX.Y.Z` (gleich `VERSION_NAME`) baut die APK und das App Bundle, legt das Bundle als Artefakt `ScreenshotMarker-aab` ab und lädt es mit dem Secret `PLAY_SERVICE_ACCOUNT_JSON` (Dienstkonto der Play Console als JSON) in den internen Test. Beim ersten Release in der Play Console den bestehenden Schlüssel `screenshot-marker.p12` als App-Signaturschlüssel hochladen (pepk), damit Play- und App-Store-Version sich gegenseitig ersetzen.
+Wie bei ZumDiktat! für Android: Ein Tag `vX.Y.Z` (gleich `VERSION_NAME`) oder „Run workflow“ mit dem Haken „play“ baut die APK und das App Bundle, legt das Bundle als Artefakt `ScreenshotMarker-aab` ab und lädt es mit dem Secret `PLAY_SERVICE_ACCOUNT_JSON` (Dienstkonto der Play Console als JSON) in den internen Test. Beim ersten Release in der Play Console den bestehenden Schlüssel `screenshot-marker.p12` als App-Signaturschlüssel hochladen (pepk), damit Play- und App-Store-Version sich gegenseitig ersetzen.
 
 ## Versionen
 

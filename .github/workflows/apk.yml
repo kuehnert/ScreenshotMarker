@@ -15,7 +15,7 @@ name: APK bauen und veröffentlichen
 #   APPSTORE_TOKEN             Upload-Schlüssel für „screenshot-marker“ von der Admin-Seite des App-Stores
 #   PLAY_SERVICE_ACCOUNT_JSON  Dienstkonto der Play Console (JSON) – Tag vX.Y.Z lädt das App Bundle in den internen Test
 #
-# Google Play wie bei ZumDiktat! Mobil: ein Tag vX.Y.Z (gleich VERSION_NAME) baut zusätzlich das App Bundle
+# Google Play wie bei ZumDiktat! Mobil: ein Tag vX.Y.Z (gleich VERSION_NAME) oder „Run workflow“ mit „play“ baut zusätzlich das App Bundle
 # (python tools/build.py --bundle, gleicher Schlüssel – Play App Signing mit dem bestehenden Schlüssel) und lädt
 # es in den internen Test. Ohne das Secret bleibt das Bundle als Artefakt.
 # Ohne Signaturschlüssel wird nur unsigniert gebaut und nichts veröffentlicht.
@@ -23,6 +23,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      play:
+        description: "App Bundle bauen und in den internen Test von Google Play laden (wie ein Tag vX.Y.Z)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,6 +41,8 @@ jobs:
       APPSTORE_TOKEN: ${{ secrets.APPSTORE_TOKEN }}
       # main = Kanal „stable“, Branch beta = Kanal „beta“, sonst wird nicht veröffentlicht.
       PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      # Play-Lauf: Tag vX.Y.Z oder „Run workflow“ mit „play“ (Tags kann Claude aus der Cloud nicht setzen).
+      PLAY: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.play) }}
       CHANNEL: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' && 'stable' || github.ref == 'refs/heads/beta' && 'beta') || '' }}
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +85,7 @@ jobs:
       - name: APK bauen
         run: |
           mkdir out
-          if [ -n "$SCREENSHOT_MARKER_KEYSTORE" ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+          if [ -n "$SCREENSHOT_MARKER_KEYSTORE" ] && [ "$PLAY" = true ]; then
             python tools/build.py --bundle
             cp "build/ScreenshotMarker-$VERSION.apk" "out/ScreenshotMarker-$VERSION-$GITHUB_RUN_NUMBER.apk"
           elif [ -n "$SCREENSHOT_MARKER_KEYSTORE" ]; then
@@ -97,7 +104,7 @@ jobs:
           retention-days: 30
 
       - name: App Bundle als Artefakt aufheben
-        if: github.ref_type == 'tag' && env.SCREENSHOT_MARKER_KEYSTORE != ''
+        if: env.PLAY == 'true' && env.SCREENSHOT_MARKER_KEYSTORE != ''
         uses: actions/upload-artifact@v4
         with:
           name: ScreenshotMarker-aab
@@ -105,18 +112,18 @@ jobs:
           retention-days: 30
 
       - name: Google Play, interner Test
-        if: github.ref_type == 'tag' && env.SCREENSHOT_MARKER_KEYSTORE != '' && env.PLAY_SERVICE_ACCOUNT_JSON != ''
+        if: env.PLAY == 'true' && env.SCREENSHOT_MARKER_KEYSTORE != '' && env.PLAY_SERVICE_ACCOUNT_JSON != ''
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: app.screenmarker
           releaseFiles: build/ScreenshotMarker-${{ env.VERSION }}.aab
-          releaseName: ${{ github.ref_name }}
+          releaseName: v${{ env.VERSION }}
           track: internal
           status: completed
 
       - name: Hinweis, falls für Play etwas fehlt
-        if: github.ref_type == 'tag' && (env.SCREENSHOT_MARKER_KEYSTORE == '' || env.PLAY_SERVICE_ACCOUNT_JSON == '')
+        if: env.PLAY == 'true' && (env.SCREENSHOT_MARKER_KEYSTORE == '' || env.PLAY_SERVICE_ACCOUNT_JSON == '')
         run: echo "::warning::Secrets ANDROID_KEYSTORE oder PLAY_SERVICE_ACCOUNT_JSON fehlen – nicht in Google Play hochgeladen."
 
       # --if-new: Pushes ohne neue Version (Doku, README) bleiben grün; eine neue Version entsteht nur mit
