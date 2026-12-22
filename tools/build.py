@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds Screenshot-Marker's APK with nothing but a JDK and Python. Version: 2026-11-22
+"""Builds Screenshot-Marker's APK with nothing but a JDK and Python. Version: 2026-12-22
 
 No Android SDK and no Gradle: the build fetches three jars from public repositories (checked by
 SHA-256), compiles the Java sources against android.jar, turns them into classes.dex with dx,
@@ -8,6 +8,11 @@ writes the binary AndroidManifest.xml and a one-entry resources.arsc itself, zip
 
     python tools/build.py              # build/ScreenshotMarker-<version>.apk, signed
     python tools/build.py --unsigned   # only build/unsigned.apk, no key needed
+    python tools/build.py --bundle     # also build/ScreenshotMarker-<version>.aab for Google Play, signed
+
+For the App Bundle the build also fetches aapt2 (Google Maven, for this OS) and bundletool (GitHub): aapt2
+converts the finished APK's manifest and resources into the protobuf format bundles use, bundletool packs the
+module, and jarsigner (from the JDK) signs it with the same key – Play App Signing uses that key too.
 
 The signing key: keystore/screenshot-marker.p12 (alias "marker") with its password in
 keystore/password.txt, or the paths and password in SCREENSHOT_MARKER_KEYSTORE and
@@ -28,13 +33,15 @@ from pathlib import Path
 # VERSION_NAME is X.Y.Z from 1.2.0 on: the app store knows only such versions. Betas (branch beta) raise
 # the third number (1.2.1, 1.2.2 …), a release (beta → main) the second (1.3.0). VERSION_CODE follows from
 # the name, so a newer version always installs over an older one, beta or not (1.1 had 2, 1.2.0 had 3).
-VERSION_NAME = "1.2.1"
+VERSION_NAME = "1.3.1"
 _major, _minor, _patch = (int(n) for n in VERSION_NAME.split("."))
 VERSION_CODE = _major * 10000 + _minor * 100 + _patch
 
 PKG = "app.screenmarker"
 APP_LABEL = "Screenshot-Marker"
-MIN_SDK, TARGET_SDK = 29, 34
+# Google Play wants API level 36 for new apps and updates from 2026-08-31; with 35+ the window always
+# reaches under the system bars (MainActivity pads for them), with 36 back goes through OnBackInvokedCallback.
+MIN_SDK, TARGET_SDK = 29, 36
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOLS = ROOT / ".tools"
@@ -54,6 +61,18 @@ JARS = {
                    "9637078c0016244e4be0941836295365a7e2e5b164c59cb7885783c40460bfee"),
 }
 
+# Only for --bundle (App Bundle for Google Play).
+AAPT2_VERSION = "9.5.3-16666295"
+AAPT2 = {  # aapt2 for this OS, from Google Maven; the jar holds just the executable
+    "linux": "fa1014cb1431622d292ef55ba870e75882ea19987bec541698b912f446a2d08f",
+    "windows": "0cca28660dd8f8ac75c28023c14e929392e6d094ddac1564945d6ceca8fc6df8",
+    "osx": "a43df4c45549e8a877a8d61b130ee255669eec8a36064f2fc8cd58206457f2a3",
+}
+BUNDLE_JARS = {
+    "bundletool.jar": ("https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar",
+                       "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"),
+}
+
 # apksig 2.3.0 reaches into JDK internals; newer JDKs need them opened.
 JAVA_OPENS = ["--add-exports", "java.base/sun.security.x509=ALL-UNNAMED",
               "--add-exports", "java.base/sun.security.pkcs=ALL-UNNAMED",
@@ -68,9 +87,9 @@ def sha256(path):
     return h.hexdigest()
 
 
-def fetch_tools():
+def fetch_tools(jars=JARS):
     TOOLS.mkdir(exist_ok=True)
-    for name, (url, digest) in JARS.items():
+    for name, (url, digest) in jars.items():
         target = TOOLS / name
         if target.exists() and sha256(target) == digest:
             continue
@@ -83,6 +102,51 @@ def fetch_tools():
             tmp.unlink()
             sys.exit(f"{name}: Prüfsumme stimmt nicht ({got}), abgebrochen.")
         tmp.replace(target)
+
+
+def aapt2():
+    """Fetches aapt2 for this OS and returns the path of the executable."""
+    osname = "windows" if os.name == "nt" else "osx" if sys.platform == "darwin" else "linux"
+    jar = f"aapt2-{osname}.jar"
+    url = (f"https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2/{AAPT2_VERSION}/"
+           f"aapt2-{AAPT2_VERSION}-{osname}.jar")
+    fetch_tools({jar: (url, AAPT2[osname])})
+    exe = TOOLS / f"aapt2-{osname}" / ("aapt2.exe" if osname == "windows" else "aapt2")
+    if not exe.exists():
+        with zipfile.ZipFile(TOOLS / jar) as z:
+            z.extractall(exe.parent)
+        exe.chmod(0o755)
+    return exe
+
+
+def bundle(apk, out, keystore, password):
+    """App Bundle from the unsigned APK: proto manifest/resources via aapt2, module zip, bundletool, jarsigner."""
+    fetch_tools(BUNDLE_JARS)
+    proto = BUILD / "proto.apk"
+    run([str(aapt2()), "convert", "--output-format", "proto", "-o", str(proto), str(apk)])
+    module = BUILD / "base.zip"
+    with zipfile.ZipFile(proto) as src, zipfile.ZipFile(module, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in src.namelist():
+            if name == "AndroidManifest.xml":
+                target = "manifest/AndroidManifest.xml"
+            elif name.endswith(".dex"):
+                target = "dex/" + name
+            elif name == "resources.pb" or name.startswith("res/"):
+                target = name
+            else:
+                target = "root/" + name
+            z.writestr(target, src.read(name))
+    unsigned = BUILD / "unsigned.aab"
+    if unsigned.exists():
+        unsigned.unlink()
+    run(["java", "-jar", str(TOOLS / "bundletool.jar"), "build-bundle", "--modules=" + str(module),
+         "--output=" + str(unsigned)])
+    shutil.copy(unsigned, out)
+    env = dict(os.environ, SCREENSHOT_MARKER_KEYSTORE_PASSWORD=password)
+    run(["jarsigner", "-keystore", str(keystore), "-storetype", "PKCS12",
+         "-storepass:env", "SCREENSHOT_MARKER_KEYSTORE_PASSWORD", "-keypass:env", "SCREENSHOT_MARKER_KEYSTORE_PASSWORD",
+         "-sigalg", "SHA256withRSA", "-digestalg", "SHA-256", str(out), "marker"], env=env)
+    run(["jarsigner", "-verify", str(out)])
 
 
 def run(cmd, env=None):
@@ -255,6 +319,7 @@ def write_apk(path, files):
 
 def main():
     unsigned_only = "--unsigned" in sys.argv
+    with_bundle = "--bundle" in sys.argv
     fetch_tools()
     if BUILD.exists():
         shutil.rmtree(BUILD)
@@ -297,6 +362,10 @@ def main():
     run(["java"] + JAVA_OPENS + ["-cp", cp, "Sign", str(unsigned), str(out), str(keystore)], env=env)
     run(["java"] + JAVA_OPENS + ["-cp", cp, "Verify", str(out)])
     print(f"Fertig: {out}  (SHA-256 {sha256(out)})")
+    if with_bundle:
+        aab = BUILD / f"ScreenshotMarker-{VERSION_NAME}.aab"
+        bundle(unsigned, aab, keystore, password)
+        print(f"Fertig: {aab}  (SHA-256 {sha256(aab)})")
 
 
 if __name__ == "__main__":
