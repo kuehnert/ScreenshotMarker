@@ -21,6 +21,9 @@ import android.util.Size;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
@@ -242,6 +245,8 @@ public class MainActivity extends Activity {
         snapBtn.setSelectedState(draw.snapEnabled);
 
         setContentView(root);
+        padForSystemBars(root, top, bottom, cropPanel);
+        handleBack();
 
         // ---- actions ----
         openBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { pickImage(); } });
@@ -440,6 +445,41 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (draw.cropping) { draw.cancelCrop(); return; }
         super.onBackPressed();
+    }
+
+    /** Ab Android 13 kommt „Zurück“ über OnBackInvokedCallback; mit targetSdk 36 ruft Android 16
+     *  onBackPressed gar nicht mehr auf. Beim Zuschneiden bricht „Zurück“ den Zuschnitt ab, sonst schließt es. */
+    void handleBack() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            new OnBackInvokedCallback() {
+                public void onBackInvoked() {
+                    if (draw.cropping) draw.cancelCrop();
+                    else finish();
+                }
+            });
+    }
+
+    /** Ab Android 15 (targetSdk 35+) reicht das Fenster immer unter Status- und Navigationsleiste:
+     *  die obere Leiste rückt unter die Statusleiste, die unteren über die Navigationsleiste, seitlich
+     *  (quer, Kamera-Aussparung) rückt alles ein. Davor ändert sich nichts. */
+    void padForSystemBars(final View root, final View top, final View... bottoms) {
+        if (Build.VERSION.SDK_INT < 35) return;
+        final int[] topPad = { top.getPaddingTop() };
+        final int[] bottomPad = new int[bottoms.length];
+        for (int i = 0; i < bottoms.length; i++) bottomPad[i] = bottoms[i].getPaddingBottom();
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
+                android.graphics.Insets bars = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(bars.left, 0, bars.right, 0);
+                top.setPadding(top.getPaddingLeft(), topPad[0] + bars.top, top.getPaddingRight(), top.getPaddingBottom());
+                for (int i = 0; i < bottoms.length; i++) {
+                    View b = bottoms[i];
+                    b.setPadding(b.getPaddingLeft(), b.getPaddingTop(), b.getPaddingRight(), bottomPad[i] + bars.bottom);
+                }
+                return WindowInsets.CONSUMED;
+            }
+        });
     }
 
     // ---- loading ----

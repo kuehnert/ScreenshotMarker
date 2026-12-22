@@ -1,6 +1,6 @@
 name: APK bauen und veröffentlichen
 
-# Version: 2026-12-08
+# Version: 2026-12-22
 # Wie bei ZumDiktat! für Android: jeder Push baut die APK (Artefakt). Auf main und beta wird sie zusätzlich
 # im gemeinsamen App-Store store.kuehnert.online (Repo kuehnert/kuehnert-appstore) als Programm
 # „screenshot-marker“ veröffentlicht: main im Kanal „stable“, der Branch beta im Kanal „beta“.
@@ -13,6 +13,11 @@ name: APK bauen und veröffentlichen
 #   ANDROID_KEYSTORE           keystore/screenshot-marker.p12 (PKCS12) als Base64 (base64 -w0 …)
 #   ANDROID_KEYSTORE_PASSWORD  sein Passwort (keystore/password.txt); der Alias ist fest „marker“
 #   APPSTORE_TOKEN             Upload-Schlüssel für „screenshot-marker“ von der Admin-Seite des App-Stores
+#   PLAY_SERVICE_ACCOUNT_JSON  Dienstkonto der Play Console (JSON) – Tag vX.Y.Z lädt das App Bundle in den internen Test
+#
+# Google Play wie bei ZumDiktat! Mobil: ein Tag vX.Y.Z (gleich VERSION_NAME) baut zusätzlich das App Bundle
+# (python tools/build.py --bundle, gleicher Schlüssel – Play App Signing mit dem bestehenden Schlüssel) und lädt
+# es in den internen Test. Ohne das Secret bleibt das Bundle als Artefakt.
 # Ohne Signaturschlüssel wird nur unsigniert gebaut und nichts veröffentlicht.
 on:
   push:
@@ -30,6 +35,7 @@ jobs:
       SCREENSHOT_MARKER_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       APPSTORE_TOKEN: ${{ secrets.APPSTORE_TOKEN }}
       # main = Kanal „stable“, Branch beta = Kanal „beta“, sonst wird nicht veröffentlicht.
+      PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
       CHANNEL: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' && 'stable' || github.ref == 'refs/heads/beta' && 'beta') || '' }}
     steps:
       - uses: actions/checkout@v4
@@ -58,6 +64,10 @@ jobs:
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME passt nicht zu VERSION_NAME $version"
+            exit 1
+          fi
 
       - name: Signaturschlüssel bereitstellen
         if: env.ANDROID_KEYSTORE != '' && env.SCREENSHOT_MARKER_KEYSTORE_PASSWORD != ''
@@ -68,7 +78,10 @@ jobs:
       - name: APK bauen
         run: |
           mkdir out
-          if [ -n "$SCREENSHOT_MARKER_KEYSTORE" ]; then
+          if [ -n "$SCREENSHOT_MARKER_KEYSTORE" ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            python tools/build.py --bundle
+            cp "build/ScreenshotMarker-$VERSION.apk" "out/ScreenshotMarker-$VERSION-$GITHUB_RUN_NUMBER.apk"
+          elif [ -n "$SCREENSHOT_MARKER_KEYSTORE" ]; then
             python tools/build.py
             cp "build/ScreenshotMarker-$VERSION.apk" "out/ScreenshotMarker-$VERSION-$GITHUB_RUN_NUMBER.apk"
           else
@@ -82,6 +95,29 @@ jobs:
           name: ScreenshotMarker-apk
           path: out/*.apk
           retention-days: 30
+
+      - name: App Bundle als Artefakt aufheben
+        if: github.ref_type == 'tag' && env.SCREENSHOT_MARKER_KEYSTORE != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScreenshotMarker-aab
+          path: build/ScreenshotMarker-*.aab
+          retention-days: 30
+
+      - name: Google Play, interner Test
+        if: github.ref_type == 'tag' && env.SCREENSHOT_MARKER_KEYSTORE != '' && env.PLAY_SERVICE_ACCOUNT_JSON != ''
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: app.screenmarker
+          releaseFiles: build/ScreenshotMarker-${{ env.VERSION }}.aab
+          releaseName: ${{ github.ref_name }}
+          track: internal
+          status: completed
+
+      - name: Hinweis, falls für Play etwas fehlt
+        if: github.ref_type == 'tag' && (env.SCREENSHOT_MARKER_KEYSTORE == '' || env.PLAY_SERVICE_ACCOUNT_JSON == '')
+        run: echo "::warning::Secrets ANDROID_KEYSTORE oder PLAY_SERVICE_ACCOUNT_JSON fehlen – nicht in Google Play hochgeladen."
 
       # --if-new: Pushes ohne neue Version (Doku, README) bleiben grün; eine neue Version entsteht nur mit
       # erhöhtem VERSION_NAME.

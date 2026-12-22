@@ -47,13 +47,15 @@ python tools/build.py
 
 schreibt `build/ScreenshotMarker-<version>.apk`. Beim ersten Mal lädt das Skript drei Werkzeuge nach `.tools/` und prüft ihre SHA-256-Summen:
 
-- `android.jar` (API 34) aus [Sable/android-platforms](https://github.com/Sable/android-platforms)
+- `android.jar` (API 34; das Manifest nennt targetSdk 36, wie Google Play es verlangt) aus [Sable/android-platforms](https://github.com/Sable/android-platforms)
 - `dx` von Maven Central (`com.jakewharton.android.repackaged:dalvik-dx`)
 - `apksig` von Maven Central (`com.android.tools.build:apksig`)
 
 Daraus: `javac` gegen `android.jar`, `dx` macht `classes.dex`, das Skript schreibt das binäre `AndroidManifest.xml` und eine `resources.arsc` mit dem Symbol selbst (ohne aapt2), packt alles mit 4-Byte-Ausrichtung und signiert mit Signaturschema v2.
 
 `python tools/build.py --unsigned` baut nur `build/unsigned.apk`, ohne Schlüssel.
+
+`python tools/build.py --bundle` baut zusätzlich das App Bundle `build/ScreenshotMarker-<version>.aab` für Google Play. Dafür lädt das Skript noch `aapt2` (Google Maven, passend zum Betriebssystem) und `bundletool` (GitHub): `aapt2 convert` bringt Manifest und Ressourcen der fertigen APK ins Protobuf-Format der Bundles, `bundletool` packt das Modul, `jarsigner` aus dem JDK signiert es mit demselben Schlüssel.
 
 ### Signaturschlüssel
 
@@ -94,6 +96,10 @@ Von Hand geht es auch: `python tools/build.py`, dann mit `APPSTORE_TOKEN` in der
 curl -fsSL https://store.kuehnert.online/publish.mjs -o publish.mjs
 node publish.mjs publish --app screenshot-marker --version 1.2.0 --channel stable --file apk:android:build/ScreenshotMarker-1.2.0.apk
 ```
+
+### Google Play (interner Test)
+
+Wie bei ZumDiktat! für Android: Ein Tag `vX.Y.Z` (gleich `VERSION_NAME`) baut die APK und das App Bundle, legt das Bundle als Artefakt `ScreenshotMarker-aab` ab und lädt es mit dem Secret `PLAY_SERVICE_ACCOUNT_JSON` (Dienstkonto der Play Console als JSON) in den internen Test. Beim ersten Release in der Play Console den bestehenden Schlüssel `screenshot-marker.p12` als App-Signaturschlüssel hochladen (pepk), damit Play- und App-Store-Version sich gegenseitig ersetzen.
 
 ## Versionen
 
